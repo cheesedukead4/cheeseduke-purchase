@@ -1567,6 +1567,26 @@ function nextBlock(o) {
   }
   return blk(`已全部到貨 · ${md(isoDay(o.receivedAt))}`, '', `<button class="btn sm" type="button" data-act="unreceive" data-id="${id}" data-confirm="確定改回在途？">改回在途</button>`);
 }
+/* ---------- 去請款：把叫貨單資料帶到發票簽核系統 ---------- */
+// 兩個網站在同一個網域，資料用 localStorage 交接（不放在網址裡），網址只帶一次性代碼；
+// 對方取出後就刪掉，只填表單，不存檔、不送簽。格式要和簽核系統的 js/from-purchase.js 一起改（v）。
+const INVOICE_URL = ((window.PB_LINKS || {}).invoice || '').trim();
+const PAY_KEY = 'cd_payreq_handoff';
+const canPay = o => !!INVOICE_URL && can('order') && o.approval === 'approved' && ['ordered', 'partial', 'received'].includes(o.progress);
+function payBlock(o) {
+  if (!canPay(o)) return '';
+  const done = o.progress === 'received';
+  return `<div class="next pay"><h3>請款</h3><p class="hint">${done ? '' : '貨還沒到齊，需要先付款時再用。'}開啟發票簽核系統，自動帶入廠商、品名、數量和金額；上傳發票、核對後再送簽。</p><div class="row"><button class="btn${done ? ' primary' : ''}" type="button" data-act="pay" data-id="${esc(o.id)}">去請款 ↗</button></div></div>`;
+}
+function openPayRequest(o) {
+  if (!canPay(o)) return toast('這張叫貨單還不能請款。');
+  const code = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+  const data = { v: 1, code, at: Date.now(), vendor: o.vendorId || o.vendorName ? vendorName(o) : '',
+    orders: [{ no: o.no, item: o.item, spec: o.spec || '', qty: num(o.qty), unit: o.unit || '', amount: num(o.amount), date: o.date || '', receivedAt: o.receivedAt ? isoDay(o.receivedAt) : '', note: o.note || '' }] };
+  try { localStorage.setItem(PAY_KEY, JSON.stringify(data)); }
+  catch (e) { return toast('這個瀏覽器不能暫存資料，沒辦法帶入叫貨單。請從上方「請款系統」開啟後自己填寫。'); }
+  const a = document.createElement('a'); a.href = INVOICE_URL + '#from-purchase=' + code; a.target = '_blank'; a.rel = 'noopener'; a.click();
+}
 function histLi(h) {
   let t;
   switch (h.act) {
@@ -1600,6 +1620,7 @@ function detailHtml(id) {
     <div class="dlg-body">
       <ol class="stepper" aria-label="流程">${lifecycle(o)}</ol>
       ${nextBlock(o)}
+      ${payBlock(o)}
       <dl class="facts">
         ${fact('數量', `<span class="num">${qtyf(o.qty)}</span> ${esc(o.unit || '')}`)}
         ${fact('單價', o.price ? `<span class="num">${price(o.price)}</span>` : '—')}
@@ -1790,6 +1811,8 @@ function orderAct(act, o, t) {
     case 'restore':
       if (!needOrder()) return;
       return upd('orders', id, { progress: o.prevProgress || 'todo', updatedAt: t0, history: histAdd(o, { act: 'restore' }) }, `${o.no} 已恢復`);
+    case 'pay':
+      return openPayRequest(o);
     case 'edit':
       return openOrderForm(o);
     case 'delete':
@@ -2282,6 +2305,7 @@ document.addEventListener('click', e => {
 });
 $('#newOrderBtn').addEventListener('click', () => openOrderForm());
 $('#logoutBtn').addEventListener('click', () => PBAuth.logout());
+if (INVOICE_URL) { $('#payLink').href = INVOICE_URL; $('#payLink').hidden = false; }
 $('#addUserBtn').addEventListener('click', () => openUserForm());
 $('#exportBtn').addEventListener('click', exportCsv);
 $('#day').addEventListener('change', e => { if (e.target.value) { S.day = e.target.value; S.scope = 'day'; S.flag = null; render(); } });

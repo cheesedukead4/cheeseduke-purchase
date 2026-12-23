@@ -96,6 +96,7 @@ main{padding-block:16px 56px;display:flex;flex-direction:column;gap:16px}
 
 /* 按鈕 */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;padding:0 14px;border-radius:6px;border:1px solid var(--rule-2);background:var(--sheet);color:var(--ink);font-weight:500;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s}
+a.btn{text-decoration:none}
 .btn:hover{border-color:var(--ink-3);background:var(--sheet-2)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .btn.primary:hover{background:var(--accent-2);border-color:var(--accent-2)}
