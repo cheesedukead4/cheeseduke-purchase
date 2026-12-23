@@ -97,6 +97,18 @@ main{padding-block:16px 56px;display:flex;flex-direction:column;gap:16px}
 /* 按鈕 */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;padding:0 14px;border-radius:6px;border:1px solid var(--rule-2);background:var(--sheet);color:var(--ink);font-weight:500;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s}
 a.btn{text-decoration:none}
+/* 公司簽核與請款（嵌在「簽核」頁的簽核系統） */
+.so-bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between}
+.so-who{font-size:13px;color:var(--ink-2)}
+.so-pane{display:flex;flex-direction:column;gap:8px;min-width:0}
+.so-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.so-tabs:empty{display:none}
+.so-tabs button{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 14px;border:1px solid var(--rule-2);border-radius:18px;background:var(--sheet);color:var(--ink-2);cursor:pointer;white-space:nowrap}
+.so-tabs button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:500}
+.so-tabs select{height:36px;border:1px solid var(--rule-2);border-radius:18px;background:var(--sheet);color:var(--ink-2);padding:0 10px;max-width:12em}
+.so-frame{display:block;width:100%;border:0;background:transparent;color-scheme:light}
+.so-full main{padding-block:12px 0;gap:10px}
+.so-full #view-approvals{gap:10px}
 .btn:hover{border-color:var(--ink-3);background:var(--sheet-2)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .btn.primary:hover{background:var(--accent-2);border-color:var(--accent-2)}
@@ -527,5 +539,7 @@ dialog#dlg::backdrop{background:rgb(19 45 28 / .55)}
   main{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
   #toast{bottom:calc(72px + env(safe-area-inset-bottom,0px))}
   .search{max-width:none}
+  .so-full main{padding-bottom:0}
+  .so-tabs{flex-wrap:nowrap;overflow-x:auto;margin-inline:-16px;padding-inline:16px;scrollbar-width:none}
 }
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}

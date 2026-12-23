@@ -182,9 +182,10 @@
       var left = S ? S.status().dirty : 0;
       var q = left
         ? '還有 ' + left + ' 類修改沒能上傳到雲端，現在登出會遺失這些修改。\n確定要登出嗎？'
-        : '登出後，這台裝置上的資料會清除（資料都在雲端，下次登入會重新下載）。\n確定要登出嗎？';
+        : '登出後，這台裝置上的資料會清除（資料都在雲端，下次登入會重新下載），簽核系統也會一起登出。\n確定要登出嗎？';
       if (!confirm(q)) return false;
-      var wipe = S && S.wipeLocal ? S.wipeLocal() : Promise.resolve();
+      var so = root.PBSignoff ? root.PBSignoff.logoutAll().catch(function () {}) : Promise.resolve();   // 共用電腦：不留下簽核系統的登入
+      var wipe = so.then(function () { return S && S.wipeLocal ? S.wipeLocal() : null; });
       return wipe.then(function () {
         clearStored();
         try { if (root.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch (e) {}

@@ -76,7 +76,7 @@ const D = {
   events: () => PBStore.list('events'),
 };
 let vById = new Map();
-const S = { view: 'orders', day: today(), dday: today(), dmode: 'me', dperson: null, dpday: null, cmonth: today().slice(0, 7), cday: today(), corders: true, vmode: 'products', mq: '', mflag: '', pall: false, scope: 'day', q: '', flag: null, pq: '', pcat: '', pvendor: '', prel: '', psort: '', detailId: null, busy: false };
+const S = { view: 'orders', day: today(), dday: today(), dmode: 'me', dperson: null, dpday: null, cmonth: today().slice(0, 7), cday: today(), corders: true, vmode: 'products', mq: '', mflag: '', pall: false, scope: 'day', q: '', flag: null, pq: '', pcat: '', pvendor: '', prel: '', psort: '', amode: 'sys', detailId: null, busy: false };
 const can = p => !!(window.PBAuth && PBAuth.can(p));
 const isAdmin = () => !!(window.PBAuth && PBAuth.isAdmin());
 const myName = () => (window.PBAuth && (PBAuth.name() || PBAuth.email())) || '';
@@ -120,6 +120,7 @@ function route() {
   let v = ['orders', 'daily', 'calendar', 'approvals', 'vendors', 'users'].includes(h) ? h : 'orders';
   if (v === 'users' && !isAdmin()) v = 'orders';
   S.view = v;
+  if (v !== 'approvals') { document.body.classList.remove('so-full'); PBSignoff.show(false); }
   $$('main > .view').forEach(s => { s.hidden = s.id !== 'view-' + S.view; });
   $$('.tabs a').forEach(a => a.setAttribute('aria-current', a.dataset.view === S.view ? 'page' : 'false'));
   if (v === 'users') loadUsers();
@@ -157,7 +158,8 @@ function renderBanner() {
 }
 function renderBadge() {
   const n = D.orders().filter(o => o.progress !== 'cancelled' && canApprove(o)).length;
-  const el = $('#apprBadge'); el.hidden = !n; el.textContent = n;
+  const sys = PBSignoff.count(), el = $('#apprBadge'); el.hidden = !(n + sys); el.textContent = n + sys;
+  const pb = $('#poBadge'), sb = $('#soBadge'); pb.hidden = !n; pb.textContent = n; sb.hidden = !sys; sb.textContent = sys;
   // 每日工作：今天還沒打勾的項目數（確認後不顯示）
   const info = myEmail() ? dayItems(today(), myEmail()) : { total: 0, done: 0 };
   const left = info.rec && (info.rec.doneAt || info.rec.confirmAt) ? 0 : info.total - info.done;
@@ -304,6 +306,12 @@ function exportCsv() {
 
 /* ---------- 簽核 ---------- */
 function renderApprovals() {
+  const sys = PBSignoff.enabled() && S.amode !== 'po';
+  $('#soBar').hidden = !PBSignoff.enabled(); $('#soPane').hidden = !sys; $('#soWho').hidden = !sys; $('#poPane').hidden = sys;
+  $$('[data-amode]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.amode === 'sys') === sys)));
+  document.body.classList.toggle('so-full', sys);
+  PBSignoff.show(sys);
+  if (sys) return;
   const live = D.orders().filter(o => o.progress !== 'cancelled');
   const bySub = (a, b) => cmpZh(a.submittedAt || a.createdAt, b.submittedAt || b.createdAt);
   const g = k => live.filter(o => o.approval === k).sort(bySub);
@@ -1567,16 +1575,20 @@ function nextBlock(o) {
   }
   return blk(`已全部到貨 · ${md(isoDay(o.receivedAt))}`, '', `<button class="btn sm" type="button" data-act="unreceive" data-id="${id}" data-confirm="確定改回在途？">改回在途</button>`);
 }
-/* ---------- 去請款：把叫貨單資料帶到發票簽核系統 ---------- */
-// 兩個網站在同一個網域，資料用 localStorage 交接（不放在網址裡），網址只帶一次性代碼；
+/* ---------- 去請款：把叫貨單資料帶進簽核系統（嵌在「簽核」頁，見 js/signoff.js） ---------- */
+// 兩個網站在同一個網域，資料用 localStorage 交接（不放在網址裡），只傳一次性代碼；
 // 對方取出後就刪掉，只填表單，不存檔、不送簽。格式要和簽核系統的 js/from-purchase.js 一起改（v）。
-const INVOICE_URL = ((window.PB_LINKS || {}).invoice || '').trim();
 const PAY_KEY = 'cd_payreq_handoff';
-const canPay = o => !!INVOICE_URL && can('order') && o.approval === 'approved' && ['ordered', 'partial', 'received'].includes(o.progress);
+const canPay = o => PBSignoff.enabled() && can('order') && o.approval === 'approved' && ['ordered', 'partial', 'received'].includes(o.progress);
 function payBlock(o) {
   if (!canPay(o)) return '';
   const done = o.progress === 'received';
-  return `<div class="next pay"><h3>請款</h3><p class="hint">${done ? '' : '貨還沒到齊，需要先付款時再用。'}開啟發票簽核系統，自動帶入廠商、品名、數量和金額；上傳發票、核對後再送簽。</p><div class="row"><button class="btn${done ? ' primary' : ''}" type="button" data-act="pay" data-id="${esc(o.id)}">去請款 ↗</button></div></div>`;
+  return `<div class="next pay"><h3>請款</h3><p class="hint">${done ? '' : '貨還沒到齊，需要先付款時再用。'}自動帶入廠商、品名、數量和金額；上傳發票、核對後送簽，不用離開看板。</p><div class="row"><button class="btn${done ? ' primary' : ''}" type="button" data-act="pay" data-id="${esc(o.id)}">去請款</button></div></div>`;
+}
+function openSignoff(page) {
+  S.amode = 'sys';
+  if (S.view === 'approvals') render(); else location.hash = 'approvals';
+  if (page) PBSignoff.open(page);
 }
 function openPayRequest(o) {
   if (!canPay(o)) return toast('這張叫貨單還不能請款。');
@@ -1584,8 +1596,8 @@ function openPayRequest(o) {
   const data = { v: 1, code, at: Date.now(), vendor: o.vendorId || o.vendorName ? vendorName(o) : '',
     orders: [{ no: o.no, item: o.item, spec: o.spec || '', qty: num(o.qty), unit: o.unit || '', amount: num(o.amount), date: o.date || '', receivedAt: o.receivedAt ? isoDay(o.receivedAt) : '', note: o.note || '' }] };
   try { localStorage.setItem(PAY_KEY, JSON.stringify(data)); }
-  catch (e) { return toast('這個瀏覽器不能暫存資料，沒辦法帶入叫貨單。請從上方「請款系統」開啟後自己填寫。'); }
-  const a = document.createElement('a'); a.href = INVOICE_URL + '#from-purchase=' + code; a.target = '_blank'; a.rel = 'noopener'; a.click();
+  catch (e) { return toast('這個瀏覽器不能暫存資料，沒辦法帶入叫貨單。請按上方「請款」自己填寫。'); }
+  closeDialog(); PBSignoff.pay(code); openSignoff();
 }
 function histLi(h) {
   let t;
@@ -2267,6 +2279,7 @@ document.addEventListener('click', e => {
   if ('newOrder' in d) return openOrderForm();
   if ('addVendor' in d) return openVendorForm();
   if ('addProspect' in d) return openVendorForm({ relation: 'prospect', category: S.pq });
+  if (d.amode) { S.amode = d.amode; return render(); }
   if ('wsJump' in d) { const w = $('.websearch'); if (w) { w.scrollIntoView({ behavior: 'smooth', block: 'center' }); const a = w.querySelector('a'); if (a) a.focus({ preventScroll: true }); } return; }
   if ('addProduct' in d) return openProductForm();
   if ('import' in d) return openImport();
@@ -2305,7 +2318,10 @@ document.addEventListener('click', e => {
 });
 $('#newOrderBtn').addEventListener('click', () => openOrderForm());
 $('#logoutBtn').addEventListener('click', () => PBAuth.logout());
-if (INVOICE_URL) { $('#payLink').href = INVOICE_URL; $('#payLink').hidden = false; }
+PBSignoff.init({ root: $('#view-approvals'), box: $('#soBox'), tabs: $('#soTabs'), note: $('#soNote'), who: $('#soWho') });
+PBSignoff.onChange(renderBadge);
+$('#payLink').hidden = !PBSignoff.enabled();
+$('#payLink').addEventListener('click', () => openSignoff('form:invoice'));
 $('#addUserBtn').addEventListener('click', () => openUserForm());
 $('#exportBtn').addEventListener('click', exportCsv);
 $('#day').addEventListener('change', e => { if (e.target.value) { S.day = e.target.value; S.scope = 'day'; S.flag = null; render(); } });
