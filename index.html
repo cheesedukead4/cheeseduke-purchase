@@ -23,6 +23,7 @@
 <script src="js/cloud-store.js"></script>
 <script src="js/signoff.js"></script>
 <script src="js/photos.js"></script>
+<script src="js/handover.js"></script>
 <script src="js/app.js" defer></script>
 </head>
 <body>
@@ -101,6 +102,7 @@
           <button class="btn ghost sm" id="ctodayBtn" type="button">回到今天</button>
         </div>
         <label class="tog" for="corders"><input type="checkbox" id="corders">顯示叫貨需求日</label>
+        <label class="tog" for="chb" id="chbTog" hidden><input type="checkbox" id="chb">顯示交接任務</label>
         <span class="spacer"></span>
         <button class="btn primary" type="button" data-newev="">＋ 新增行程</button>
       </div>
@@ -179,6 +181,7 @@
         <button class="btn primary" type="button" id="addUserBtn">＋ 新增人員</button>
       </div>
       <div id="userList"></div>
+      <section id="hbAdmin" class="hb-admin" aria-label="交接看板連動"></section>
     </section>
   </main>
 </div>

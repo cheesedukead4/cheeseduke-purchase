@@ -168,6 +168,7 @@
     // 被移出名單的人，這台裝置上的資料也清掉（有還沒上傳的修改就先保留，不冒險弄丟）
     var clean = !S || !S.status().dirty;
     if (removed && root.PBPhotos) root.PBPhotos.clear();
+    if (removed && root.PBHandover) root.PBHandover.clear();
     var wipe = removed && clean && S && S.wipeLocal ? S.wipeLocal() : Promise.resolve();
     wipe.then(function () {
       emit();
@@ -189,6 +190,7 @@
       var wipe = so.then(function () { return root.PBPhotos ? root.PBPhotos.clear() : null; }).then(function () { return S && S.wipeLocal ? S.wipeLocal() : null; });
       return wipe.then(function () {
         clearStored();
+        if (root.PBHandover) root.PBHandover.clear();
         try { if (root.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch (e) {}
         location.reload();
         return true;

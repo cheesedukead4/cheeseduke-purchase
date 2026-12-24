@@ -20,6 +20,7 @@
  *   returnNote, returnBy(主管退回), log: [{ id, act, by, at, note }], updatedAt }
  * 行事曆 events：{ id, title, cat: meet|visit|deliver|remind|leave|other, date, end(跨天的最後一天，可空), time, endTime, note,
  *   photos: [{ id, by, at }]（照片本身存在雲端硬碟，見 js/photos.js）, createdBy(email), byName, createdAt, updatedAt }
+ * 交接任務不在上面的資料裡：直接讀夥伴交接看板（js/handover.js），顯示在「工作」頁上方和行事曆。
  */
 (function () {
 'use strict';
@@ -76,7 +77,7 @@ const D = {
   events: () => PBStore.list('events'),
 };
 let vById = new Map();
-const S = { view: 'orders', day: today(), dday: today(), dmode: 'me', dperson: null, dpday: null, cmonth: today().slice(0, 7), cday: today(), corders: true, vmode: 'products', mq: '', mflag: '', pall: false, scope: 'day', q: '', flag: null, pq: '', pcat: '', pvendor: '', prel: '', psort: '', amode: 'sys', detailId: null, busy: false };
+const S = { view: 'orders', day: today(), dday: today(), dmode: 'me', dperson: null, dpday: null, cmonth: today().slice(0, 7), cday: today(), corders: true, chb: true, hbDone: false, hbBusy: '', vmode: 'products', mq: '', mflag: '', pall: false, scope: 'day', q: '', flag: null, pq: '', pcat: '', pvendor: '', prel: '', psort: '', amode: 'sys', detailId: null, busy: false };
 const can = p => !!(window.PBAuth && PBAuth.can(p));
 const isAdmin = () => !!(window.PBAuth && PBAuth.isAdmin());
 const myName = () => (window.PBAuth && (PBAuth.name() || PBAuth.email())) || '';
@@ -123,7 +124,7 @@ function route() {
   if (v !== 'approvals') { document.body.classList.remove('so-full'); PBSignoff.show(false); }
   $$('main > .view').forEach(s => { s.hidden = s.id !== 'view-' + S.view; });
   $$('.tabs a').forEach(a => a.setAttribute('aria-current', a.dataset.view === S.view ? 'page' : 'false'));
-  if (v === 'users') loadUsers();
+  if (v === 'users') { loadUsers(); hbAdminLoad(); }
   render();
 }
 function renderChrome() {
@@ -163,7 +164,8 @@ function renderBadge() {
   // 每日工作：今天還沒打勾的項目數（確認後不顯示）
   const info = myEmail() ? dayItems(today(), myEmail()) : { total: 0, done: 0 };
   const left = info.rec && (info.rec.doneAt || info.rec.confirmAt) ? 0 : info.total - info.done;
-  const db = $('#dailyBadge'); db.hidden = !left; db.textContent = left;
+  const n2 = left + hbTasks().filter(t => !t.done && t.due && t.due <= today()).length;   // 加上今天到期和逾期的交接任務
+  const db = $('#dailyBadge'); db.hidden = !n2; db.textContent = n2;
 }
 const sampleCount = () => ['orders', 'vendors', 'products', 'materials'].reduce((a, k) => a + D[k]().filter(x => x.sample).length, 0);
 const loaded = () => PBStore.status().loaded;
@@ -741,7 +743,7 @@ function myDayHtml(date) {
       ${canTask() ? '<div class="row"><button class="btn primary" type="button" data-dact="preset">套用建議的採購每日工作</button><button class="btn" type="button" data-dact="settings">自己設定工作項目</button></div><p class="small">建議項目可以再修改、停用，也可以只指派給特定的人。</p>' : ''}
     </div>` : '';
   const rows = info.items.map(i => checkRow(i, locked, date)).join('');
-  return `${setup}${date === today() ? boardHints() : ''}${dayEventsHint(date)}<div class="dsheet">
+  return `${date === today() ? hbSection() : ''}${setup}${date === today() ? boardHints() : ''}${dayEventsHint(date)}<div class="dsheet">
     <div class="dhead">
       <div class="dhead-t"><span class="chip ${st}">${STATE_LABEL[st]}</span><h2 class="h2">${esc(myName())} 的工作</h2></div>
       <div class="dprog"><span class="k-val">${info.done}<small>/ ${info.total} 項完成</small></span>${bar(info)}</div>
@@ -1081,6 +1083,77 @@ function onDialogChange(e) {
   if (t.dataset.poff) { const p = PBStore.get('people', t.dataset.poff); if (p) upd('people', p.id, { off: !t.checked, updatedAt: nowIso() }, t.checked ? `${p.name || p.email} 會排入每日工作` : `${p.name || p.email} 不排入每日工作`); }
 }
 
+/* ---------- 夥伴交接看板的任務（js/handover.js） ---------- */
+const HB = () => window.PBHandover ? PBHandover.state() : { on: false, tasks: [] };
+const hbTasks = () => HB().on ? HB().tasks : [];
+const hbSort = (a, b) => cmpZh(a.due || '9999', b.due || '9999') || cmpZh(a.title, b.title);
+function hbDue(t) {
+  if (t.done) return ['on', '已完成'];
+  if (!t.due) return ['', '沒有預交日'];
+  const n = daysBetween(today(), t.due);
+  return n < 0 ? ['bad', `逾期 ${-n} 天`] : n === 0 ? ['warn', '今天到期'] : n === 1 ? ['warn', '明天到期'] : ['', `${md(t.due)} ${wk(t.due)}`];
+}
+const hbBtn = (t, cls) => {
+  if (!HB().write) return '';
+  if (S.hbBusy === t.id) return `<button type="button" class="btn sm" disabled>寫回中…</button>`;
+  return t.done ? `<button type="button" class="btn sm ${cls || ''}" data-hbset="${esc(t.id)}" data-to="0">改回未完成</button>`
+    : `<button type="button" class="btn sm ${cls || ''}" data-hbset="${esc(t.id)}" data-to="1" data-confirm="再按一次，通知交辦人"${S.hbBusy ? ' disabled' : ''}>標記完成</button>`;
+};
+function hbRow(t) {
+  const [c, txt] = hbDue(t);
+  return `<li class="ck hbrow${t.done ? ' done' : ''}"><button type="button" class="hb-main" data-hb="${esc(t.id)}"><b>${esc(t.title)}</b><small>${t.from ? esc(t.from) + '交辦' : '交接看板'}${t.files ? ` · 附件 ${t.files} 個` : ''}</small></button>
+    <span class="chip ${c}">${esc(txt)}</span>${hbBtn(t)}</li>`;
+}
+function hbSection() {
+  const h = HB(); if (!h.on) return '';
+  const open = h.tasks.filter(t => !t.done).sort(hbSort), done = h.tasks.filter(t => t.done).sort((a, b) => cmpZh(b.due, a.due));
+  return `<section class="dsheet hb" aria-label="交接看板的任務">
+    <div class="dhead"><div class="dhead-t"><h2 class="h2">交接看板的任務</h2><span class="hint">${esc(h.me)} · 還有 ${open.length} 件${h.at ? ` · ${esc(stamp(new Date(h.at).toISOString()))} 更新` : ''}</span></div>
+      <button type="button" class="btn sm" data-hbload${h.loading ? ' disabled' : ''}>${h.loading ? '更新中…' : '立即更新'}</button></div>
+    ${h.err ? `<div class="banner warn dret">交接看板沒有更新成功：${esc(h.err)}。下面是上次讀到的內容。</div>` : ''}
+    ${h.write ? '' : '<div class="banner warn dret">目前的金鑰只能讀，要在這裡標記完成的話，請管理員換成可寫入（write）的金鑰。</div>'}
+    ${h.more ? '<div class="banner warn dret">任務太多，這裡只顯示一部分，完整內容請到交接看板看。</div>' : ''}
+    <ul class="checks">${open.map(hbRow).join('') || '<li class="empty-row">沒有未完成的交接任務。</li>'}${S.hbDone ? done.map(hbRow).join('') : ''}</ul>
+    <div class="hb-foot">${done.length ? `<button type="button" class="btn ghost sm" data-hbdone aria-expanded="${S.hbDone}">${S.hbDone ? '收起已完成' : `最近完成 ${done.length} 件`}</button>` : ''}<span class="spacer"></span><a class="btn ghost sm" href="${esc(h.url)}" target="_blank" rel="noopener">到交接看板 ↗</a></div>
+  </section>`;
+}
+function hbDetailHtml(t) {
+  const [c, txt] = hbDue(t), h = HB(), can_ = h.write && !S.hbBusy;
+  return `<div class="dlg">
+    <div class="dlg-head"><div><div class="eyebrow"><span class="dotc c-hb"></span><span>交接看板的任務</span></div><h2>${esc(t.title)}</h2></div><button type="button" class="icon-btn" data-close aria-label="關閉">×</button></div>
+    <div class="dlg-body">
+      <dl class="facts">
+        <div><dt>預交日</dt><dd>${t.due ? `${md(t.due)} ${wk(t.due)} ` : '沒有預交日'}${c ? `<span class="chip ${c}">${esc(txt)}</span>` : ''}</dd></div>
+        <div><dt>交辦人</dt><dd>${esc(t.from || '—')}</dd></div>
+        ${t.text ? `<div class="span-all"><dt>內容</dt><dd class="pre">${esc(t.text)}</dd></div>` : ''}
+        ${t.fromNote ? `<div class="span-all"><dt>交辦人備註</dt><dd class="pre">${esc(t.fromNote)}</dd></div>` : ''}
+        ${t.feedback ? `<div class="span-all"><dt>我的回饋</dt><dd class="pre">${esc(t.feedback)}</dd></div>` : ''}
+        ${t.files ? `<div class="span-all"><dt>附件</dt><dd>${t.files} 個（到交接看板看）</dd></div>` : ''}
+      </dl>
+      ${h.write && !t.done ? `<div class="next"><h3>改預交日</h3><div class="row"><input type="date" class="inp hb-date" id="hb-due" min="${today()}" value="${esc(t.due && t.due >= today() ? t.due : '')}" aria-label="新的預交日"><button type="button" class="btn sm" data-hbdue="${esc(t.id)}"${can_ ? '' : ' disabled'}>更改</button></div></div>` : ''}
+      <p class="hint" id="hb-msg" role="status">${S.hbBusy ? '正在寫回交接看板…' : h.write ? '標記完成後，交接看板會通知交辦人。標題和內容要到交接看板改。' : '目前的金鑰只能讀，要改請到交接看板。'}</p>
+    </div>
+    <div class="dlg-foot"><div class="left"><a class="btn sm" href="${esc(h.url)}" target="_blank" rel="noopener">到交接看板 ↗</a></div>${hbBtn(t, 'primary')}<button class="btn" type="button" data-close>關閉</button></div>
+  </div>`;
+}
+function openHb(id) {
+  const t = hbTasks().find(x => x.id === id);
+  if (!t) return toast('交接看板上找不到這筆任務，可能已經刪除或改派給別人。');
+  openDialog(hbDetailHtml(t)); dlg.dataset.hb = id;
+}
+// 寫回交接看板；成功或失敗都說清楚
+async function hbSet(id, patch, msg) {
+  if (S.hbBusy) return;
+  S.hbBusy = id; hbRefresh();
+  let out = msg;
+  try { await PBHandover.set(id, patch); } catch (e) { out = e.message; }
+  S.hbBusy = ''; hbRefresh(); toast(out);
+}
+function hbRefresh() {
+  scheduleRender();
+  if (dlg.open && dlg.dataset.hb && $('#hb-msg')) { const t = hbTasks().find(x => x.id === dlg.dataset.hb); if (t) dlg.innerHTML = hbDetailHtml(t); else closeDialog(); }
+}
+
 /* ---------- 行事曆 ---------- */
 // 共用的團隊行事曆：每個人都能新增行程；建立的人、管理員和有「每日工作管理」權限的人可以修改刪除。
 // 可以疊上「叫貨需求日」（未到貨的叫貨單），點一下開叫貨單。
@@ -1102,8 +1175,9 @@ const canEditEv = e => isAdmin() || canTask() || e.createdBy === myEmail();
 const evTime = e => e.time ? e.time + (e.endTime ? '–' + e.endTime : '') : '全天';
 const evRange = e => evEnd(e) !== e.date ? `${md(e.date)}–${md(evEnd(e))}` : `${md(e.date)} ${wk(e.date)}`;
 const openOrder = o => !['received', 'cancelled'].includes(o.progress);
-const itemTitle = it => it.type === 'ev' ? it.e.title : it.o.item;
-const itemSort = (a, b) => ((a.type === 'ord') - (b.type === 'ord')) || cmpZh(a.type === 'ev' ? a.e.time || '' : '', b.type === 'ev' ? b.e.time || '' : '') || cmpZh(itemTitle(a), itemTitle(b));
+const itemTitle = it => it.type === 'ev' ? it.e.title : it.type === 'hb' ? it.t.title : it.o.item;
+const itemRank = { ev: 0, hb: 1, ord: 2 };
+const itemSort = (a, b) => (itemRank[a.type] - itemRank[b.type]) || cmpZh(a.type === 'ev' ? a.e.time || '' : '', b.type === 'ev' ? b.e.time || '' : '') || cmpZh(itemTitle(a), itemTitle(b));
 
 // 某段日期內每天有哪些行程（跨天的行程每一天都列）
 function calIndex(from, to) {
@@ -1115,6 +1189,7 @@ function calIndex(from, to) {
     while (d <= last && n++ < 400) { add(d, { type: 'ev', e }); d = addDays(d, 1); }
   }
   if (S.corders) for (const o of D.orders()) if (o.needBy && o.needBy >= from && o.needBy <= to && openOrder(o)) add(o.needBy, { type: 'ord', o });
+  if (S.chb) for (const t of hbTasks()) if (t.due && t.due >= from && t.due <= to) add(t.due, { type: 'hb', t });
   for (const arr of m.values()) arr.sort(itemSort);
   return m;
 }
@@ -1122,6 +1197,10 @@ function evChip(it, short) {
   if (it.type === 'ord') {
     const o = it.o, over = isOverdue(o);
     return `<button type="button" class="evc c-order${over ? ' over' : ''}" data-open="${esc(o.id)}" title="${esc(`需求日：${o.item} ${qtyf(o.qty)}${o.unit || ''}（${vendorName(o)}）${over ? '，已逾期' : ''}`)}">${short ? '' : `<span class="evc-t">到貨 ${esc(o.item)}</span>`}</button>`;
+  }
+  if (it.type === 'hb') {
+    const t = it.t, over = !t.done && t.due < today();
+    return `<button type="button" class="evc c-hb${over ? ' over' : ''}${t.done ? ' done' : ''}" data-hb="${esc(t.id)}" title="${esc(`交接看板：${t.title}（${hbDue(t)[1]}）`)}">${short ? '' : `<span class="evc-t"><i>交</i>${esc(t.title)}</span>`}</button>`;
   }
   const e = it.e;
   return `<button type="button" class="evc c-${esc(e.cat || 'other')}" data-ev="${esc(e.id)}" title="${esc(`${evTime(e)} ${e.title}（${CAT_LABEL[e.cat] || '其他'}）`)}">${short ? '' : `<span class="evc-t">${e.time ? `<i>${esc(e.time)}</i>` : ''}${esc(e.title)}</span>`}</button>`;
@@ -1132,6 +1211,7 @@ function renderCalendar() {
   $('#cmonthLabel').textContent = `${y} 年 ${m} 月`;
   $('#ctodayBtn').hidden = S.cmonth === today().slice(0, 7) && S.cday === today();
   $('#corders').checked = S.corders;
+  $('#chbTog').hidden = !HB().on; $('#chb').checked = S.chb;
   const first = new Date(y, m - 1, 1), start = addDays(ymd(first), -first.getDay());
   let days = [...Array(42)].map((_, i) => addDays(start, i));
   const cut = days.findIndex((d, i) => i % 7 === 0 && d.slice(0, 7) > S.cmonth);
@@ -1144,7 +1224,7 @@ function renderCalendar() {
     return `<div class="cell${out ? ' out' : ''}${d === T ? ' today' : ''}${d === S.cday ? ' sel' : ''}" data-cday="${d}">
       <button type="button" class="cell-n" data-cday="${d}" aria-label="${esc(label)}"${d === S.cday ? ' aria-pressed="true"' : ''}>${+d.slice(8)}</button>
       <div class="cell-items">${shown.map(it => evChip(it)).join('')}${more > 0 ? `<button type="button" class="evmore" data-cday="${d}">還有 ${more} 個</button>` : ''}</div>
-      <div class="cell-dots" aria-hidden="true">${items.slice(0, 4).map(it => `<i class="c-${it.type === 'ord' ? 'order' : esc(it.e.cat || 'other')}"></i>`).join('')}</div>
+      <div class="cell-dots" aria-hidden="true">${items.slice(0, 4).map(it => `<i class="c-${it.type === 'ord' ? 'order' : it.type === 'hb' ? 'hb' : esc(it.e.cat || 'other')}"></i>`).join('')}</div>
     </div>`;
   }).join('');
   $('#calGrid').innerHTML = `<div class="cal" style="--rows:${days.length / 7}">
@@ -1158,6 +1238,12 @@ function agendaRow(it, showDate) {
       <button type="button" class="ag-main" data-open="${esc(o.id)}"><b><span class="dotc c-order"></span>到貨 ${esc(o.item)}${o.spec ? ` <span class="spec">${esc(o.spec)}</span>` : ''}</b>
       <span class="hint">${qtyf(o.qty)} ${esc(o.unit || '')} · ${esc(vendorName(o))} · ${esc(PROG_LABEL[o.progress] || '')}${over ? ' · <span class="bad-t">逾期</span>' : ''}</span></button></div>`;
   }
+  if (it.type === 'hb') {
+    const t = it.t, [c, txt] = hbDue(t);
+    return `<div class="agrow"><span class="ag-time${c === 'bad' ? ' bad-t' : ''}">${showDate ? md(t.due) + '<br>' : ''}預交日</span>
+      <button type="button" class="ag-main${t.done ? ' done' : ''}" data-hb="${esc(t.id)}"><b><span class="dotc c-hb"></span>${esc(t.title)}</b>
+      <span class="hint">交接看板${t.from ? ` · ${esc(t.from)}交辦` : ''}${c ? ` · <span class="${c === 'bad' ? 'bad-t' : ''}">${esc(txt)}</span>` : ''}</span></button></div>`;
+  }
   const e = it.e;
   return `<div class="agrow"><span class="ag-time">${showDate ? esc(evEnd(e) !== e.date ? evRange(e) : md(e.date)) + '<br>' : ''}${esc(e.time || '全天')}${e.time && e.endTime ? `<br><span class="muted">${esc(e.endTime)}</span>` : ''}</span>
     <button type="button" class="ag-main" data-ev="${esc(e.id)}"><b><span class="dotc c-${esc(e.cat || 'other')}"></span>${esc(e.title)}</b>
@@ -1166,15 +1252,16 @@ function agendaRow(it, showDate) {
 function agendaHtml() {
   const d = S.cday, items = calIndex(d, d).get(d) || [], T = today();
   const end = addDays(T, 14);
-  const upcoming = D.events().filter(e => e.date && evEnd(e) >= T && e.date <= end && !(e.date <= d && d <= evEnd(e)))
-    .sort((a, b) => cmpZh(a.date, b.date) || cmpZh(a.time || '', b.time || '')).slice(0, 8);
+  const upcoming = [...D.events().filter(e => e.date && evEnd(e) >= T && e.date <= end && !(e.date <= d && d <= evEnd(e))).map(e => ({ type: 'ev', e, k: e.date + (e.time || '') })),
+    ...(S.chb ? hbTasks() : []).filter(t => !t.done && t.due >= T && t.due <= end && t.due !== d).map(t => ({ type: 'hb', t, k: t.due + '~' }))]
+    .sort((a, b) => cmpZh(a.k, b.k)).slice(0, 8);
   return `<section class="agsec">
       <header class="ag-h"><h3>${md(d)} ${wk(d)}${d === T ? ' · 今天' : ''}</h3><button class="btn sm primary" type="button" data-newev="${d}">＋ 新增</button></header>
       <div class="ag-list">${items.map(it => agendaRow(it)).join('') || `<p class="empty-row">這天沒有行程。${!loaded() ? '（資料讀取中…）' : ''}</p>`}</div>
     </section>
     <section class="agsec">
       <header class="ag-h"><h3>接下來兩週</h3></header>
-      <div class="ag-list">${upcoming.map(e => agendaRow({ type: 'ev', e }, true)).join('') || '<p class="empty-row">沒有其他行程。</p>'}</div>
+      <div class="ag-list">${upcoming.map(it => agendaRow(it, true)).join('') || '<p class="empty-row">沒有其他行程。</p>'}</div>
     </section>`;
 }
 
@@ -1589,11 +1676,11 @@ function loadSampleMaterials() {
 
 /* ---------- 對話框 ---------- */
 const dlg = $('#dlg');
-function openDialog(html, mount) { S.detailId = null; S.dperson = null; dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); if (mount) mount(); const first = dlg.querySelector('[autofocus]'); if (first) first.focus(); }
+function openDialog(html, mount) { S.detailId = null; S.dperson = null; delete dlg.dataset.hb; dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); if (mount) mount(); const first = dlg.querySelector('[autofocus]'); if (first) first.focus(); }
 function closeDialog() { if (dlg.open) dlg.close(); }
 dlg.addEventListener('close', () => { S.detailId = null; S.dperson = null; dlg.innerHTML = ''; });
 dlg.addEventListener('click', e => { if (e.target === dlg) closeDialog(); });
-function openDetail(id) { S.detailId = id; dlg.innerHTML = detailHtml(id); if (!dlg.open) dlg.showModal(); }
+function openDetail(id) { S.detailId = id; delete dlg.dataset.hb; dlg.innerHTML = detailHtml(id); if (!dlg.open) dlg.showModal(); }
 
 function lifecycle(o) {
   const ap = o.approval, pg = o.progress;
@@ -2166,7 +2253,7 @@ async function loadUsers() {
   U.loading = true; renderUsers();
   try { const j = await PBAuth.api('users'); U.list = j.users || []; U.admins = j.admins || []; U.error = ''; }
   catch (e) { U.error = e.message; }
-  U.loading = false; renderUsers();
+  U.loading = false; renderUsers(); renderHbAdmin();
 }
 function renderUsers() {
   const root = $('#userList');
@@ -2217,6 +2304,41 @@ async function userCall(action, payload, okMsg) {
   try { const j = await PBAuth.api(action, payload); U.list = j.users || U.list; renderUsers(); toast(okMsg); }
   catch (e) { toast(e.message); }
 }
+
+/* ---------- 交接看板連動的設定（管理員） ---------- */
+const HA = { info: null, busy: '', err: '', edit: false };
+const normMail = s => { const m = /^([^@\s]+)@([^@\s]+)$/.exec(String(s || '').trim().toLowerCase()); if (!m) return ''; return /^(gmail|googlemail)\.com$/.test(m[2]) ? m[1].split('+')[0].replace(/\./g, '') + '@gmail.com' : m[0]; };
+async function hbAdminCall(action, payload, okMsg) {
+  if (HA.busy) return;
+  HA.busy = action; HA.err = ''; renderHbAdmin();
+  try { HA.info = (await PBAuth.api(action, payload)).hb; if (okMsg) { HA.edit = false; toast(okMsg); PBHandover.load(true); } }
+  catch (e) { HA.err = e.code === 'unknown_action' ? '雲端後端還沒更新，更新後才能連接交接看板。' : e.message; }
+  HA.busy = ''; renderHbAdmin();
+}
+function hbAdminLoad() { if (isAdmin()) hbAdminCall('hbStatus'); }
+function renderHbAdmin() {
+  const root = $('#hbAdmin'); if (!root || S.view !== 'users') return;
+  const h = HA.info, dis = HA.busy ? ' disabled' : '', err = HA.err ? `<p class="err" role="alert">${esc(HA.err)}</p>` : '';
+  if (!h) { root.innerHTML = `<h2 class="h2">交接看板連動</h2>${err || '<p class="hint">讀取中…</p>'}`; return; }
+  const form = `<form id="hbForm" class="hb-form" autocomplete="off">
+      <label class="f" for="hb-url">交接看板的網址<input id="hb-url" type="url" spellcheck="false" placeholder="https://script.google.com/…/exec" value="${esc(h.url)}"></label>
+      <label class="f" for="hb-key">金鑰<input id="hb-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="${h.hasKey ? '要更換時才貼新的金鑰' : '跟交接看板的管理人要一組可寫入（write）的金鑰'}"></label>
+      <div class="row"><button type="submit" class="btn primary"${dis}>${HA.busy === 'hbSave' ? '連接中…' : h.hasKey ? '儲存' : '連接'}</button>${h.hasKey ? '<button type="button" class="btn ghost" data-hbedit>取消</button>' : ''}</div>
+      <p class="hint">金鑰存在雲端後端，不會顯示出來，也不會傳到同事的裝置。唯讀（read）金鑰也能連，但不能在這裡標記完成。</p></form>`;
+  const ppl = [...U.admins.map(e => ({ email: e, name: '' })), ...(U.list || []).filter(u => u.enabled)];
+  const map = h.hasKey ? `<div class="hb-map"><p class="hint">選每個人是交接看板上的哪一位。對應好之後，他在「工作」和「行事曆」就會看到交辦給自己的任務，別人看不到。</p>
+      ${ppl.map((u, i) => `<label class="hb-prow" for="hb-p${i}"><span><b>${esc(u.name || u.email)}</b>${u.name ? `<small>${esc(u.email)}</small>` : ''}</span>
+        <select id="hb-p${i}" data-hbmail="${esc(u.email)}"${dis}><option value="">不連動</option>${h.partners.map(p => `<option value="${esc(p.slug)}"${h.map[normMail(u.email)] === p.slug ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>`).join('') || '<p class="hint">人員名單讀取中…</p>'}</div>` : '';
+  const html = () => { root.innerHTML = `<div class="hb-head"><div><h2 class="h2">交接看板連動</h2><p class="hint">把夥伴交接看板上交辦的任務帶進「工作」和「行事曆」，在這裡標記完成會寫回交接看板。</p></div>${h.hasKey ? `<span class="chip ${h.write === false ? 'warn' : 'on'}">${h.write === false ? '已連接（只能讀）' : '已連接'}</span>` : '<span class="chip">還沒連接</span>'}</div>
+    ${err}${!h.hasKey || HA.edit ? form : `<div class="row"><button type="button" class="btn sm" data-hbedit${dis}>更換網址或金鑰</button><button type="button" class="btn sm danger" data-hbstop data-confirm="確定停止？"${dis}>停止連動</button></div>`}${map}`; };
+  keepInputs(root, html);
+}
+$('#hbAdmin').addEventListener('submit', e => { e.preventDefault(); const key = $('#hb-key').value.trim(); hbAdminCall('hbSave', { url: $('#hb-url').value.trim(), boardKey: key }, '已連接交接看板，接著選每個人對應的夥伴').then(() => { const k = $('#hb-key'); if (k && !HA.err) k.value = ''; }); });
+$('#hbAdmin').addEventListener('change', e => {
+  if (!e.target.dataset.hbmail) return;
+  const map = {}; $$('[data-hbmail]', $('#hbAdmin')).forEach(s => { if (s.value) map[s.dataset.hbmail] = s.value; });
+  hbAdminCall('hbMap', { map }, '已儲存對應');
+});
 
 /* ---------- 範例資料（管理員） ---------- */
 function loadSample() {
@@ -2349,6 +2471,13 @@ document.addEventListener('click', e => {
   if (d.cday) { S.cday = d.cday; S.cmonth = d.cday.slice(0, 7); return render(); }
   if (d.ev) return openEventDetail(d.ev);
   if (d.ph) return viewPhoto(d.ph);
+  if (d.hb && t !== dlg) return openHb(d.hb);
+  if (d.hbset) return hbSet(d.hbset, { done: d.to === '1' }, d.to === '1' ? '已完成，交接看板也改好了' : '已改回未完成，交接看板也改好了');
+  if (d.hbdue) { const v = $('#hb-due').value; const cur = hbTasks().find(x => x.id === d.hbdue); if (!v) return toast('請先選新的預交日'); if (v < today()) return toast('只能改到今天或之後的日期'); if (cur && cur.due === v) return toast(`預交日本來就是 ${md(v)}，沒有改`); return hbSet(d.hbdue, { due: v }, `預交日改到 ${md(v)}，交接看板也改好了`); }
+  if ('hbload' in d) return PBHandover.load(true);
+  if ('hbdone' in d) { S.hbDone = !S.hbDone; return render(); }
+  if ('hbedit' in d) { HA.edit = !HA.edit; HA.err = ''; return renderHbAdmin(); }
+  if ('hbstop' in d) return hbAdminCall('hbStop', {}, '已停止連動，交接看板上的任務不受影響');
   if ('newev' in d) return openEventForm(null, d.newev || S.cday);
   if (d.evedit) return openEventForm(PBStore.get('events', d.evedit));
   if (d.evdel) return deleteEvent(d.evdel);
@@ -2398,6 +2527,9 @@ $('#cnext').addEventListener('click', () => shiftMonth(1));
 $('#ctodayBtn').addEventListener('click', () => { S.cday = today(); S.cmonth = S.cday.slice(0, 7); render(); });
 $('#corders').addEventListener('change', e => { S.corders = e.target.checked; LS.set('pb_cal_orders', S.corders); render(); });
 S.corders = LS.get('pb_cal_orders', true) !== false;
+$('#chb').addEventListener('change', e => { S.chb = e.target.checked; LS.set('pb_cal_hb', S.chb); render(); });
+S.chb = LS.get('pb_cal_hb', true) !== false;
+PBHandover.on(hbRefresh);
 $('#dailyBody').addEventListener('submit', onDailySubmit);
 dlg.addEventListener('change', onDialogChange);
 $('#oq').addEventListener('input', e => { S.q = e.target.value.trim(); renderOrders(); });
