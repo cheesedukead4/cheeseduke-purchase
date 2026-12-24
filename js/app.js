@@ -1104,11 +1104,10 @@ function hbRow(t) {
   return `<li class="ck hbrow${t.done ? ' done' : ''}"><button type="button" class="hb-main" data-hb="${esc(t.id)}"><b>${esc(t.title)}</b><small>${t.from ? esc(t.from) + '交辦' : '交接看板'}${t.files ? ` · 附件 ${t.files} 個` : ''}</small></button>
     <span class="chip ${c}">${esc(txt)}</span>${hbBtn(t)}</li>`;
 }
-const hbCanNew = () => { const h = HB(); return !!(h.write && h.partners && h.partners.length); };
+const hbCanNew = () => { const h = HB(); return !!(h.on && h.write && h.partners && h.partners.length); };
 const HB_NEW = '<button type="button" class="btn sm primary" data-hbnew>＋ 交辦任務</button>';
 function hbSection() {
-  const h = HB();
-  if (!h.on) return hbCanNew() ? `<section class="dsheet hb" aria-label="交接看板"><div class="dhead"><div class="dhead-t"><h2 class="h2">交接看板</h2><span class="hint">把工作交辦給其他夥伴</span></div>${HB_NEW}</div></section>` : '';
+  const h = HB(); if (!h.on) return '';   // 沒有對應到夥伴的帳號（包含管理員）不顯示
   const open = h.tasks.filter(t => !t.done).sort(hbSort), done = h.tasks.filter(t => t.done).sort((a, b) => cmpZh(b.due, a.due));
   return `<section class="dsheet hb" aria-label="交接看板的任務">
     <div class="dhead"><div class="dhead-t"><h2 class="h2">交接看板的任務</h2><span class="hint">${esc(h.me)} · 還有 ${open.length} 件${h.at ? ` · ${esc(stamp(new Date(h.at).toISOString()))} 更新` : ''}</span></div>
