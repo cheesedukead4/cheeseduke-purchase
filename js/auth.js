@@ -167,6 +167,7 @@
     var S = root.PBStore;
     // 被移出名單的人，這台裝置上的資料也清掉（有還沒上傳的修改就先保留，不冒險弄丟）
     var clean = !S || !S.status().dirty;
+    if (removed && root.PBPhotos) root.PBPhotos.clear();
     var wipe = removed && clean && S && S.wipeLocal ? S.wipeLocal() : Promise.resolve();
     wipe.then(function () {
       emit();
@@ -185,7 +186,7 @@
         : '登出後，這台裝置上的資料會清除（資料都在雲端，下次登入會重新下載），簽核系統也會一起登出。\n確定要登出嗎？';
       if (!confirm(q)) return false;
       var so = root.PBSignoff ? root.PBSignoff.logoutAll().catch(function () {}) : Promise.resolve();   // 共用電腦：不留下簽核系統的登入
-      var wipe = so.then(function () { return S && S.wipeLocal ? S.wipeLocal() : null; });
+      var wipe = so.then(function () { return root.PBPhotos ? root.PBPhotos.clear() : null; }).then(function () { return S && S.wipeLocal ? S.wipeLocal() : null; });
       return wipe.then(function () {
         clearStored();
         try { if (root.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch (e) {}

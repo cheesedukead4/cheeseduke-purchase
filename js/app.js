@@ -19,7 +19,7 @@
  *   note, doneAt(自己確認), due: [{ id, t, n }](確認當下的清單), confirmAt, confirmBy, confirmNote(主管確認),
  *   returnNote, returnBy(主管退回), log: [{ id, act, by, at, note }], updatedAt }
  * 行事曆 events：{ id, title, cat: meet|visit|deliver|remind|leave|other, date, end(跨天的最後一天，可空), time, endTime, note,
- *   createdBy(email), byName, createdAt, updatedAt }
+ *   photos: [{ id, by, at }]（照片本身存在雲端硬碟，見 js/photos.js）, createdBy(email), byName, createdAt, updatedAt }
  */
 (function () {
 'use strict';
@@ -1161,7 +1161,7 @@ function agendaRow(it, showDate) {
   const e = it.e;
   return `<div class="agrow"><span class="ag-time">${showDate ? esc(evEnd(e) !== e.date ? evRange(e) : md(e.date)) + '<br>' : ''}${esc(e.time || '全天')}${e.time && e.endTime ? `<br><span class="muted">${esc(e.endTime)}</span>` : ''}</span>
     <button type="button" class="ag-main" data-ev="${esc(e.id)}"><b><span class="dotc c-${esc(e.cat || 'other')}"></span>${esc(e.title)}</b>
-    <span class="hint">${esc(CAT_LABEL[e.cat] || '其他')}${!showDate && evEnd(e) !== e.date ? ' · ' + esc(evRange(e)) : ''}${e.byName ? ' · ' + esc(e.byName) : ''}</span>${e.note ? `<span class="ag-note">${esc(e.note)}</span>` : ''}</button></div>`;
+    <span class="hint">${esc(CAT_LABEL[e.cat] || '其他')}${!showDate && evEnd(e) !== e.date ? ' · ' + esc(evRange(e)) : ''}${e.byName ? ' · ' + esc(e.byName) : ''}${evPhotos(e).length ? ` · 照片 ${evPhotos(e).length} 張` : ''}</span>${e.note ? `<span class="ag-note">${esc(e.note)}</span>` : ''}</button></div>`;
 }
 function agendaHtml() {
   const d = S.cday, items = calIndex(d, d).get(d) || [], T = today();
@@ -1178,6 +1178,24 @@ function agendaHtml() {
     </section>`;
 }
 
+const evPhotos = e => Array.isArray(e.photos) ? e.photos.filter(p => p && p.id) : [];
+// 照片格：先放空格，再各自下載；點一下看大圖
+const photoTile = (p, i) => `<button type="button" class="ph-tile" data-ph="${esc(p.id)}" aria-label="看第 ${i + 1} 張照片"><span class="ph-wait">讀取中…</span></button>`;
+function loadPhotos(el) {
+  $$('[data-ph]', el).forEach(b => {
+    PBPhotos.url(b.dataset.ph).then(u => { if (b.isConnected) b.innerHTML = `<img src="${u}" alt="">`; })
+      .catch(err => { if (!b.isConnected) return; b.disabled = true; b.innerHTML = `<span class="ph-wait">${esc(err.message || '讀取失敗')}</span>`; });
+  });
+}
+function viewPhoto(id) {
+  PBPhotos.url(id).then(u => {
+    const v = document.createElement('dialog'); v.className = 'ph-view'; v.setAttribute('aria-label', '照片');
+    v.innerHTML = `<img src="${u}" alt="行程照片"><button type="button" class="btn">關閉</button>`;
+    v.addEventListener('click', () => v.close()); v.addEventListener('close', () => v.remove());
+    document.body.appendChild(v); v.showModal();
+  }).catch(err => toast(err.message || '照片讀取失敗'));
+}
+
 function evDetailHtml(e) {
   const can_ = canEditEv(e);
   return `<div class="dlg">
@@ -1188,6 +1206,7 @@ function evDetailHtml(e) {
         <div><dt>時間</dt><dd>${esc(evTime(e))}</dd></div>
         <div><dt>建立</dt><dd>${esc(e.byName || e.createdBy || '—')}</dd></div>
         ${e.note ? `<div class="span-all"><dt>說明</dt><dd class="pre">${esc(e.note)}</dd></div>` : ''}
+        ${evPhotos(e).length ? `<div class="span-all"><dt>照片</dt><dd><div class="ph-grid">${evPhotos(e).map(photoTile).join('')}</div></dd></div>` : ''}
       </dl>
       ${can_ ? '' : '<p class="hint">只有建立的人、管理員和每日工作主管可以修改這個行程。</p>'}
     </div>
@@ -1200,7 +1219,7 @@ function evDetailHtml(e) {
 function openEventDetail(id) {
   const e = PBStore.get('events', id);
   if (!e) return toast('找不到這個行程，可能已被刪除。');
-  openDialog(evDetailHtml(e));
+  openDialog(evDetailHtml(e), () => loadPhotos($('#dlg') || document));
 }
 function openEventForm(ev, date) {
   const isEdit = !!ev;
@@ -1217,6 +1236,8 @@ function openEventForm(ev, date) {
       <label class="f" for="e-time">開始時間（全天不用填）<input id="e-time" type="time" value="${esc(ev.time || '')}"></label>
       <label class="f" for="e-etime">結束時間<input id="e-etime" type="time" value="${esc(ev.endTime || '')}"></label>
       <label class="f span2" for="e-note">說明<textarea id="e-note" rows="3" maxlength="500" placeholder="地點、聯絡人、要準備的東西">${esc(ev.note || '')}</textarea></label>
+      <div class="f span2 ph-field"><span id="e-phlabel">照片（最多 ${PBPhotos.MAX} 張）</span><div class="ph-grid" id="e-photos" role="group" aria-labelledby="e-phlabel"></div>
+        <label class="btn sm ph-add" id="e-phadd">＋ 加照片<input id="e-phfile" type="file" accept="image/*" multiple></label></div>
       <p id="e-err" class="err span2" hidden></p>
     </div>
     <div class="dlg-foot">
@@ -1225,8 +1246,29 @@ function openEventForm(ev, date) {
       <button type="submit" class="btn primary">儲存</button>
     </div>
   </form>`, () => {
-    $('#evForm').addEventListener('submit', e => {
+    // 照片：選了先縮小、先預覽，按「儲存」才上傳；取消就什麼都不會留下
+    let pics = evPhotos(ev).map(p => ({ ...p })), saving = false;
+    const phDraw = () => {
+      const box = $('#e-photos'); if (!box) return;
+      box.innerHTML = pics.map((p, i) => `<div class="ph-item">${p.id ? photoTile(p, i) : `<span class="ph-tile"><img src="${p.url}" alt="新照片"></span>`}<button type="button" class="ph-x" data-phx="${i}" aria-label="拿掉第 ${i + 1} 張照片">×</button></div>`).join('');
+      box.hidden = !pics.length; $('#e-phadd').hidden = pics.length >= PBPhotos.MAX; loadPhotos(box);
+    };
+    phDraw();
+    $('#e-photos').addEventListener('click', e => { const b = e.target.closest('[data-phx]'); if (!b || saving) return; const [p] = pics.splice(+b.dataset.phx, 1); if (p.url) URL.revokeObjectURL(p.url); phDraw(); });
+    $('#e-phfile').addEventListener('change', async e => {
+      const list = [...e.target.files], err = $('#e-err'); e.target.value = ''; err.hidden = true;
+      const msg = [];
+      if (list.length > PBPhotos.MAX - pics.length) msg.push(`一個行程最多 ${PBPhotos.MAX} 張照片，多的沒有加入。`);
+      for (const f of list.slice(0, PBPhotos.MAX - pics.length)) {
+        try { const blob = await PBPhotos.shrink(f); pics.push({ blob, url: URL.createObjectURL(blob) }); } catch (x) { msg.push(x.message); }
+      }
+      if (!err.isConnected) return;
+      if (msg.length) { err.textContent = msg.join(' '); err.hidden = false; }
+      phDraw();
+    });
+    $('#evForm').addEventListener('submit', async e => {
       e.preventDefault();
+      if (saving) return;
       const g = id => $('#' + id).value.trim(), err = $('#e-err'), fail = (m, id) => { err.textContent = m; err.hidden = false; if (id) $('#' + id).focus(); };
       const title = g('e-title'), date = g('e-date'), end = g('e-end'), time = g('e-time'), endTime = g('e-etime');
       if (!title) return fail('請填寫標題。', 'e-title');
@@ -1235,10 +1277,25 @@ function openEventForm(ev, date) {
       if (endTime && !time) return fail('有結束時間的話，也要填開始時間。', 'e-time');
       if (time && endTime && endTime <= time && !(end && end > date)) return fail('結束時間要晚於開始時間。', 'e-etime');
       const data = { title, cat: g('e-cat'), date, end: end && end > date ? end : '', time, endTime: time ? endTime : '', note: g('e-note'), updatedAt: nowIso() };
+      const form = $('#evForm'), btn = $('[type=submit]', form), fresh = pics.filter(p => !p.id);
+      if (fresh.length) {   // 照片全部上傳成功才存行程；失敗就留在表單，已經傳好的不會重傳
+        saving = true; btn.disabled = true; $('#e-err').hidden = true;
+        try {
+          for (const [i, p] of fresh.entries()) { btn.textContent = `照片上傳中 ${i + 1}／${fresh.length}`; p.id = await PBPhotos.add(p.blob); p.by = myName(); p.at = nowIso(); }
+        } catch (x) {
+          saving = false;
+          if (form.isConnected) { btn.disabled = false; btn.textContent = '儲存'; fail('照片沒有上傳成功：' + (x.message || '請再試一次') + '。可以再按一次儲存，或先拿掉照片。'); }
+          return;
+        }
+        if (!form.isConnected) { fresh.forEach(p => PBPhotos.remove(p.id).catch(() => {})); return; }   // 上傳途中關掉視窗＝取消
+      }
+      const kept = pics.map(p => ({ id: p.id, by: p.by || '', at: p.at || '' })), gone = evPhotos(ev).filter(p => !kept.some(k => k.id === p.id));
+      if (kept.length || evPhotos(ev).length) data.photos = kept;
       closeDialog();
       S.cday = date; S.cmonth = date.slice(0, 7);
       if (isEdit) upd('events', ev.id, data, `已更新「${title}」`);
       else { PBStore.save('events', { id: rid(), ...data, createdBy: myEmail(), byName: myName(), createdAt: nowIso() }); toast(`已新增「${title}」`); }
+      gone.forEach(p => PBPhotos.remove(p.id).catch(() => {}));
       if (S.view === 'calendar') render();
     });
   });
@@ -1249,6 +1306,7 @@ function deleteEvent(id) {
   if (!canEditEv(e)) return toast('只有建立的人、管理員和每日工作主管可以刪除這個行程。');
   closeDialog();
   PBStore.remove('events', id);
+  evPhotos(e).forEach(p => PBPhotos.remove(p.id).catch(() => {}));
   toast(`已刪除「${e.title}」`);
 }
 // 每日工作頁上方：這天的行程
@@ -2290,6 +2348,7 @@ document.addEventListener('click', e => {
   if (d.delUser) return userCall('userDelete', { email: d.delUser }, `已刪除 ${d.delUser}`);
   if (d.cday) { S.cday = d.cday; S.cmonth = d.cday.slice(0, 7); return render(); }
   if (d.ev) return openEventDetail(d.ev);
+  if (d.ph) return viewPhoto(d.ph);
   if ('newev' in d) return openEventForm(null, d.newev || S.cday);
   if (d.evedit) return openEventForm(PBStore.get('events', d.evedit));
   if (d.evdel) return deleteEvent(d.evdel);
