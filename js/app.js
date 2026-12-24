@@ -1104,14 +1104,17 @@ function hbRow(t) {
   return `<li class="ck hbrow${t.done ? ' done' : ''}"><button type="button" class="hb-main" data-hb="${esc(t.id)}"><b>${esc(t.title)}</b><small>${t.from ? esc(t.from) + '交辦' : '交接看板'}${t.files ? ` · 附件 ${t.files} 個` : ''}</small></button>
     <span class="chip ${c}">${esc(txt)}</span>${hbBtn(t)}</li>`;
 }
+const hbCanNew = () => { const h = HB(); return !!(h.write && h.partners && h.partners.length); };
+const HB_NEW = '<button type="button" class="btn sm primary" data-hbnew>＋ 交辦任務</button>';
 function hbSection() {
-  const h = HB(); if (!h.on) return '';
+  const h = HB();
+  if (!h.on) return hbCanNew() ? `<section class="dsheet hb" aria-label="交接看板"><div class="dhead"><div class="dhead-t"><h2 class="h2">交接看板</h2><span class="hint">把工作交辦給其他夥伴</span></div>${HB_NEW}</div></section>` : '';
   const open = h.tasks.filter(t => !t.done).sort(hbSort), done = h.tasks.filter(t => t.done).sort((a, b) => cmpZh(b.due, a.due));
   return `<section class="dsheet hb" aria-label="交接看板的任務">
     <div class="dhead"><div class="dhead-t"><h2 class="h2">交接看板的任務</h2><span class="hint">${esc(h.me)} · 還有 ${open.length} 件${h.at ? ` · ${esc(stamp(new Date(h.at).toISOString()))} 更新` : ''}</span></div>
-      <button type="button" class="btn sm" data-hbload${h.loading ? ' disabled' : ''}>${h.loading ? '更新中…' : '立即更新'}</button></div>
+      <div class="row"><button type="button" class="btn sm" data-hbload${h.loading ? ' disabled' : ''}>${h.loading ? '更新中…' : '立即更新'}</button>${hbCanNew() ? HB_NEW : ''}</div></div>
     ${h.err ? `<div class="banner warn dret">交接看板沒有更新成功：${esc(h.err)}。下面是上次讀到的內容。</div>` : ''}
-    ${h.write ? '' : '<div class="banner warn dret">目前的金鑰只能讀，要在這裡標記完成的話，請管理員換成可寫入（write）的金鑰。</div>'}
+    ${h.write ? '' : '<div class="banner warn dret">目前的金鑰只能讀，要在這裡標記完成或交辦任務的話，請管理員換成可寫入（write）的金鑰。</div>'}
     ${h.more ? '<div class="banner warn dret">任務太多，這裡只顯示一部分，完整內容請到交接看板看。</div>' : ''}
     <ul class="checks">${open.map(hbRow).join('') || '<li class="empty-row">沒有未完成的交接任務。</li>'}${S.hbDone ? done.map(hbRow).join('') : ''}</ul>
     <div class="hb-foot">${done.length ? `<button type="button" class="btn ghost sm" data-hbdone aria-expanded="${S.hbDone}">${S.hbDone ? '收起已完成' : `最近完成 ${done.length} 件`}</button>` : ''}<span class="spacer"></span><a class="btn ghost sm" href="${esc(h.url)}" target="_blank" rel="noopener">到交接看板 ↗</a></div>
@@ -1148,6 +1151,61 @@ async function hbSet(id, patch, msg) {
   let out = msg;
   try { await PBHandover.set(id, patch); } catch (e) { out = e.message; }
   S.hbBusy = ''; hbRefresh(); toast(out);
+}
+// 交辦新任務給其他夥伴：每位各建立一筆，一位一位送；沒成功的留在表單，可以再按一次
+const urlLen = s => { try { return encodeURIComponent(s).length; } catch (e) { return s.length * 9; } };
+function openHbNew() {
+  const h = HB(); if (!hbCanNew()) return toast('現在不能交辦任務，請重新整理後再試。');
+  openDialog(`<form id="hbNewForm" class="dlg" novalidate>
+    <div class="dlg-head"><div><h2>交辦任務</h2><p class="hint">會新增到夥伴交接看板。選好幾位的話，每位各有一筆。</p></div><button type="button" class="icon-btn" data-close aria-label="關閉">×</button></div>
+    <div class="dlg-body form-grid">
+      <fieldset class="f span2 hb-to"><legend class="req">交辦給</legend><div class="hb-picks">${h.partners.map(p => `<label class="hb-pick"><input type="checkbox" name="hbto" value="${esc(p.slug)}"><span>${esc(p.name)}${p.slug === h.mine ? '（我）' : ''}</span></label>`).join('')}</div></fieldset>
+      <label class="f span2" for="hn-title"><span class="req">要做什麼</span><input id="hn-title" maxlength="80" placeholder="例如：確認年節禮盒紙箱的到貨數量"></label>
+      <label class="f span2" for="hn-text">說明<textarea id="hn-text" rows="4" placeholder="數量、地點、要找誰、做到什麼程度算完成"></textarea></label>
+      <label class="f" for="hn-due">預交日（可以不填）<input id="hn-due" type="date" min="${today()}"></label>
+      <p class="hint span2" id="hn-room"></p>
+      <p id="hn-err" class="err span2" role="alert" hidden></p>
+    </div>
+    <div class="dlg-foot"><button type="button" class="btn ghost" data-close>取消</button><button type="submit" class="btn primary">交辦</button></div>
+  </form>`, () => {
+    const form = $('#hbNewForm'), btn = $('[type=submit]', form), err = $('#hn-err'), box = $('#hn-room'), nameOf = s => h.partners.find(p => p.slug === s).name;
+    let sending = false;
+    const live = () => dlg.open && form.isConnected;   // 視窗關掉後，表單要等下一次重畫才會清掉，所以兩個都看
+    const picks = () => $$('[name=hbto]:checked', form).map(i => i.value);
+    const val = () => ({ title: $('#hn-title').value.replace(/\s+/g, ' ').trim(), text: $('#hn-text').value.trim(), due: $('#hn-due').value });
+    const left = () => { const v = val(); return h.room - urlLen(v.title + (v.text ? '\n' + v.text : '')); };
+    const draw = () => {
+      const n = Math.floor(left() / 9), k = picks().length;
+      box.textContent = n < 0 ? `太長了，請縮短約 ${-n} 個中文字。` : `任務會註明是你從採購工作看板交辦的。還可以寫約 ${n} 個中文字。`; box.classList.toggle('over', n < 0);
+      if (!sending) btn.textContent = k > 1 ? `交辦給 ${k} 位` : '交辦';
+    };
+    const fail = (m, el) => { err.textContent = m; err.hidden = false; if (el) el.focus(); };
+    form.addEventListener('input', draw); draw();
+    form.addEventListener('submit', async e => {
+      e.preventDefault(); if (sending) return;
+      const to = picks(), v = val(); err.hidden = true;
+      if (!to.length) return fail('請選要交辦給誰。', $('[name=hbto]', form));
+      if (!v.title) return fail('請寫要做什麼。', $('#hn-title'));
+      if (v.due && v.due < today()) return fail('預交日只能選今天或之後。', $('#hn-due'));
+      if (left() < 0) return fail('內容太長，請縮短一點，細節可以到交接看板補。', $('#hn-text'));
+      sending = true; const ctl = $$('input,textarea,[type=submit]', form); ctl.forEach(x => { x.disabled = true; });
+      const ok = [], dup = [], bad = [];
+      for (const [i, s] of to.entries()) {
+        if (!live()) break;   // 關掉視窗：後面的不送
+        btn.textContent = to.length > 1 ? `交辦中 ${i + 1}／${to.length}` : '交辦中…';
+        try { ((await PBHandover.add(s, v)).dup ? dup : ok).push(s); } catch (x) { bad.push([s, x.message]); }
+      }
+      sending = false;
+      const names = a => a.map(nameOf).join('、'), rest = to.filter(s => !ok.includes(s) && !dup.includes(s));
+      const did = [ok.length ? `已交辦給${names(ok)}` : '', dup.length ? `${names(dup)}已經有一樣的任務，沒有重複新增` : ''].filter(Boolean).join('；');
+      if (!rest.length) { if (live()) closeDialog(); return toast(did); }
+      if (!live()) return toast(`${did ? did + '。' : ''}沒有交辦成功：${names(rest)}`);
+      ctl.forEach(x => { x.disabled = false; });
+      $$('[name=hbto]', form).forEach(i => { i.checked = rest.includes(i.value); });
+      const why = [...new Set(bad.map(b => b[1]))];
+      draw(); fail(`${did ? did + '。' : ''}沒有成功：${why.length > 1 ? bad.map(([s, m]) => `${nameOf(s)}（${m}）`).join('、') : `${names(rest)}（${why[0]}）`}。${did ? '再按一次只會送還沒成功的。' : ''}`);
+    });
+  });
 }
 function hbRefresh() {
   scheduleRender();
@@ -2475,6 +2533,7 @@ document.addEventListener('click', e => {
   if (d.hbset) return hbSet(d.hbset, { done: d.to === '1' }, d.to === '1' ? '已完成，交接看板也改好了' : '已改回未完成，交接看板也改好了');
   if (d.hbdue) { const v = $('#hb-due').value; const cur = hbTasks().find(x => x.id === d.hbdue); if (!v) return toast('請先選新的預交日'); if (v < today()) return toast('只能改到今天或之後的日期'); if (cur && cur.due === v) return toast(`預交日本來就是 ${md(v)}，沒有改`); return hbSet(d.hbdue, { due: v }, `預交日改到 ${md(v)}，交接看板也改好了`); }
   if ('hbload' in d) return PBHandover.load(true);
+  if ('hbnew' in d) return openHbNew();
   if ('hbdone' in d) { S.hbDone = !S.hbDone; return render(); }
   if ('hbedit' in d) { HA.edit = !HA.edit; HA.err = ''; return renderHbAdmin(); }
   if ('hbstop' in d) return hbAdminCall('hbStop', {}, '已停止連動，交接看板上的任務不受影響');

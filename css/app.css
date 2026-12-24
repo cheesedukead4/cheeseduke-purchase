@@ -575,6 +575,16 @@ button.ph-tile{cursor:zoom-in}button.ph-tile:disabled{cursor:default}
 .evc.c-hb.over{--c:var(--bad);color:var(--bad)}.evc.c-hb.over i{color:var(--bad)}
 .evc.c-hb.done{color:var(--ink-2);text-decoration:line-through}
 .next .inp.hb-date{width:auto;max-width:200px;border:1px solid var(--rule-2);border-radius:6px;background:var(--sheet);padding:0 10px}
+.hb-to{border:0;padding:0;margin:0}
+.hb-to legend{padding:0;margin-bottom:6px}
+.hb-picks{display:flex;flex-wrap:wrap;gap:8px}
+.hb-pick{position:relative;display:inline-flex;cursor:pointer}
+.f .hb-pick input{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer}
+.hb-pick span{display:inline-flex;align-items:center;min-height:38px;padding:0 12px;border:1px solid var(--rule-2);border-radius:19px;background:var(--sheet);color:var(--ink);font-size:14px;font-weight:400}
+.hb-pick input:checked+span{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:500}
+.hb-pick input:focus-visible+span{outline:2px solid var(--focus);outline-offset:2px}
+.hb-pick input:disabled+span{opacity:.6}
+.hint.over{color:var(--bad)}
 .hb-admin{margin-top:20px;border:1px solid var(--rule);border-radius:var(--r);background:var(--sheet);padding:16px;display:flex;flex-direction:column;gap:12px}
 .hb-head{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
 .hb-form{display:flex;flex-direction:column;gap:12px;max-width:560px}

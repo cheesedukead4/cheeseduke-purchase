@@ -6,20 +6,22 @@
  *   state()          { on, me: 夥伴名稱, url: 個人頁, write: 金鑰能不能寫, tasks, at, more, err, loading }
  *                    tasks：[{ id, title, text, due, done, from, feedback, fromNote, files }]
  *   load(fresh)      更新（fresh = 不用後端 3 分鐘的快取）    set(id, { done } 或 { due })  寫回交接看板
+ *                    partners：[{ slug, name }]（可以交辦的夥伴，空的 = 不能交辦）、mine: 我的代號、room: 內容最多幾個字元（網址編碼後）
+ *   add(slug, { title, text, due })  交辦新任務給一位夥伴，回傳 { to, dup }（dup = 他已經有一樣的未完成任務，沒有重複新增）
  *   on(fn)  畫面更新    clear()  登出時清掉這台裝置的暫存
- * 後端：雲端後端/Code.gs 的 hbList／hbTask（設定用 hbStatus／hbSave／hbMap／hbStop，畫面在 app.js 的人員頁）
+ * 後端：雲端後端/Code.gs 的 hbList／hbTask／hbNew（設定用 hbStatus／hbSave／hbMap／hbStop，畫面在 app.js 的人員頁）
  */
 (function (root) {
   'use strict';
   var KEY = 'pb_handover', EVERY = 5 * 60000, IDLE = 30 * 60000;
   var subs = [], seq = 0, tried = 0, who = '', st = blank();
 
-  function blank() { return { on: false, me: '', url: '', write: true, tasks: [], at: 0, more: false, err: '', loading: false }; }
+  function blank() { return { on: false, me: '', url: '', write: true, tasks: [], at: 0, more: false, partners: [], mine: '', room: 0, err: '', loading: false }; }
   function email() { return root.PBAuth ? PBAuth.email() : ''; }
   function emit() { subs.forEach(function (f) { try { f(st); } catch (e) { console.error(e); } }); }
   function save() {
     try {
-      if (st.on) localStorage.setItem(KEY, JSON.stringify({ email: who, me: st.me, url: st.url, write: st.write, tasks: st.tasks, at: st.at, more: st.more }));
+      if (st.on) localStorage.setItem(KEY, JSON.stringify({ email: who, me: st.me, url: st.url, write: st.write, tasks: st.tasks, at: st.at, more: st.more, partners: st.partners, mine: st.mine, room: st.room }));
       else localStorage.removeItem(KEY);
     } catch (e) {}
   }
@@ -30,7 +32,8 @@
     try { var o = JSON.parse(localStorage.getItem(KEY) || 'null'); if (o && who && o.email === who && Array.isArray(o.tasks)) st = Object.assign(blank(), o, { on: true }); } catch (e) {}
   }
   function take(j) {
-    st = j.on ? { on: true, me: j.me, url: j.url, write: j.write !== false, tasks: j.tasks || [], at: j.at || Date.now(), more: !!j.more, err: '', loading: false } : blank();
+    st = j.on ? { on: true, me: j.me, url: j.url, write: j.write !== false, tasks: j.tasks || [], at: j.at || Date.now(), more: !!j.more, err: '', loading: false } : Object.assign(blank(), { write: j.write !== false });
+    st.partners = j.partners || []; st.mine = j.mine || ''; st.room = j.room || 0;
     save();
   }
   function explain(e) {
@@ -58,6 +61,16 @@
       throw new Error(explain(e));
     });
   }
+  function add(slug, o) {
+    return PBAuth.api('hbNew', { to: slug, title: o.title, text: o.text || '', due: o.due || '' }).then(function (j) {
+      if (!j.to) throw new Error('雲端沒有確認交辦結果，請到交接看板看有沒有這筆');   // 沒有對象就不能說交辦成功
+      if (slug === st.mine) load(true);
+      return j;
+    }, function (e) {
+      if (e && e.code === 'read_only') { st.write = false; save(); emit(); }
+      throw new Error(e && e.code ? e.message : navigator.onLine === false ? '目前離線' : '連不到雲端，不確定有沒有送出。再按一次也不會重複新增');
+    });
+  }
   function clear() { seq++; st = blank(); try { localStorage.removeItem(KEY); } catch (e) {} }
   // 開著的時候每 5 分鐘更新；沒有連動的人 30 分鐘才問一次
   function tick() {
@@ -69,5 +82,5 @@
   setInterval(tick, 60000);
   if (root.PBAuth) { PBAuth.ready.then(function () { sync(); emit(); load(); }); PBAuth.on(function () { if (who !== email()) { sync(); emit(); load(); } }); }
 
-  root.PBHandover = { state: function () { return st; }, load: load, set: set, clear: clear, on: function (f) { subs.push(f); } };
+  root.PBHandover = { state: function () { return st; }, load: load, set: set, add: add, clear: clear, on: function (f) { subs.push(f); } };
 })(window);
